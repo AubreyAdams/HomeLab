@@ -95,7 +95,7 @@ Once logged in I will update and reset the password.
 
 `passwd`
 
-My mouse was not working until I upgraded the vm harware settings to Workstation 25H2.
+My mouse was not able to be seen until I upgraded the vm harware settings to Workstation 25H2.
 
 Before starting anything else I again took a snapshot of the VM.
 
@@ -129,21 +129,21 @@ on the Ubuntu VM.
 
 Then run `ping -c 4 8.8.8.8` on the Kali VM.
 
-You can see on the attempts to reach google from the kali VM address created then fail because the Ubuntu VM can't reach google either since port forwarding hasn't been implemented yet.
+You can see the attempts to reach google from the kali VM address failed because the google ip 8.8.8.8 was not in a connected network and the google ip address is not a local address in the Ubuntu VM. Since IP forwarding is not enabled, the Ubuntu VM drops the packet so it fails.
 
 ![](./images/KaliPingGooglev1.png)
 
 ![](./images/UbuntuPingGooglev1.png)
 
-Now to enable port forwarding on the Ubuntu VM:
+Since we don't want the Ubuntu VM to simply drop the packet we need to enable IP forwarding. To implement this we run:
 
 `echo "net.ipv4.ip_forward=1" | sudo tee /etc/sysctl.d/99-router.conf`
 
-`sudo systcl --system`
+`sudo sysctl --system`
 
-`sysctl net.ipv4.ip_foward`
+`sysctl net.ipv4.ip_forward`
 
-Now that we have setup port forwarding we also need a postrouting.
+Now that we have set up IP forwarding, we also need to set up IP masquerading in postrouting. The purpose of masquerading is to rewrite the source address, so that when the packet is received by a different location, its source is no longer the inital location. For example, when the Ubuntu VM passes the packet on, the Kali VM's IP (10.10.10.50) becomes the Ubuntu VM's WAN IP (192.168.106.130). This is needed because nothing outside the lab knows how to get back to 10.10.10.50. Instead, replies come back to the Ubuntu VM, which remembers the original sender and passes the reply back to the Kali VM.
 
 `sudo nano /etc/nftables.conf`
 
@@ -172,7 +172,7 @@ After running the tcpdump test again we get the results of it passing the reques
 
 Kali is set up to now reach ip address, but still has no dns service so to set that up we will use a ipv4.dns through google by running:
 
-`sudo nmcli connection modify eth0 ipv4.dns 8.8.8.8.`
+`sudo nmcli connection modify eth0 ipv4.dns 8.8.8.8`
 
 `sudo nmcli connection up eth0`
 
@@ -190,15 +190,37 @@ I left the default storage and memory selections for the iso file.
 
 NOTE: You can create a Windows VM without a license key, it will just be missing some of the cosmetic features and display a watermark.
 
-When booting the VM I selected the install Windows. That I don't have a product key and I selected Windows 11 Pro so that way I have access to the Windows Active Directory.
+When booting the VM I selected the install Windows. That I don't have a product key and I selected Windows 11 Pro so that way I have the ability to join Windows Active Directory.
 
-I will also be using the Windows Server 2025 edition. This iso will be valid for 180 days which is fine for this project!
+I will also be using the Windows Server 2025 edition. This license will be valid for 180 days which is fine for this project!
 
 https://www.microsoft.com/en-us/evalcenter/download-windows-server-2025
 
 For this machine I used 4GB of memory, 2 processors, and default storage.
 
-For this it was a very similar install, just selected the Windows Server 2025 (Desktop Edition).
+For this it was a very similar install, just selected the Windows Server 2025 (Desktop Experience).
 
-Now that this has loaded, create an Admin password. Once logged in, make sure to install VMWare tools and change the desktop computer using `Rename-Computer -NewName dc01 -Restart` at this step as it will be much easier to do right now. Once the computer is renamed make sure to install any Windows updates until it is fully up to date.
+Now that this has loaded, create an Admin password. Once logged in, make sure to install VMWare tools and change the computer name using `Rename-Computer -NewName dc01 -Restart` at this step as it will be much easier to do right now. Once the computer is renamed make sure to install any Windows updates until it is fully up to date.
+
+## Creating the Server Network:
+
+Following similar instructions for setting up the seg-attacker section we will create one for seg-servers. In the VM settings add a new LAN segment called seg-servers and add the contents of ens38.
+
+![](./images/seg-servers.png)
+
+Now to add this new seg-servers address to the masquerade line:
+
+`kitkat@fw01:~$ sudo nano /etc/nftables.conf`
+
+![](./images/masquerade_seg_servers.png)
+
+Ensure everything ran smoothly:
+
+```
+kitkat@fw01:~$ sudo nft -c -f /etc/nftables.conf
+kitkat@fw01:~$ sudo systemctl restart nftables
+kitkat@fw01:~$ sudo nft list ruleset
+```
+
+![](./images/reset_rerun_ubuntu_tables.png)
 
