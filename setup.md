@@ -1,4 +1,4 @@
-# Home Lab Setup and Initalization
+# Home Lab Setup and Initialization
 
 This markdown file will document my process of configuring and connecting the different VMs that will be used to create my homelab.
 
@@ -61,7 +61,7 @@ NOTE: I will be using the username kitkat throughout this lab.
 
 TIP: In windows terminal this Ubuntu VM can be accessed using ssh with the username and IP Address: kitkat@192.168.106.130:
 
-![](./images/fw01ReachedByWindows.png)
+![](./images/fw01_ssh_from_host.png)
 
 In order to configure the interfaces, the mac addresses need to be matched to the correct ens name.
 
@@ -149,19 +149,20 @@ network:
 
 5. Ensure everything is showing as intended: `ip -br addr`
 
-![](./images/fw01_configured_segments.png)
+![](./images/fw01_segments_final.png)
 
-## Build Kali VM:
-To make it easy, I will be using the kali VM made for VMWare Workstation linked in the [Machine List](#machine-list).
+## Build kali01 (Attacker VM):
+Kali01 is the lab's attacker machine. It sits alone on the seg-attacker subnet (10.10.10.0/24), separate from the users and servers, so all its traffic has to pass through fw01.
+
+**Specs:** Prebuilt Kali VM for VMWorkstation Pro found in [Machine List](#machine-list)
 
 ### Setup Kali VM:
 1. Login using the given password
 2. Update the system: `sudo apt update && sudo apt full-upgrade -y`
 3. Reset the password: `passwd`
-4. Snaptshot VM
+4. Snapshot VM
 
-NOTE: My mouse was invisible until I upgraded the VM hardware compatability settings to Workstation 25H2.
-
+NOTE: My mouse was invisible until I upgraded the VM hardware compatibility settings to Workstation 25H2.
 
 ### Configure Network Settings:
 
@@ -190,9 +191,9 @@ Kali: `ping -c 4 8.8.8.8`
 
 tcpdump shows the ping arriving on ens34, but 8.8.8.8 is not part of fw01's own address, since IP Forwarding is off, fw01 drops the packet and fails.
 
-![](./images/KaliPingGooglev1.png)
+![](./images/kali01_ping_before_nat.png)
 
-![](./images/UbuntuPingGooglev1.png)
+![](./images/fw01_tcpdump_before_nat.png)
 
 3. Enable IP Forwarding on fw01 Ubuntu VM.
 
@@ -225,9 +226,9 @@ Masquerade swaps the source IP for fw01's WAN IP as packets leave for ens33. For
 
 The pings now get replies, and tcpdump shows fw01 forwarding them.
 
-![](./images/KaliPingGooglev2.png)
+![](./images/kali01_ping_after_nat.png)
 
-![](./images/fw01InterfaceForwarding.png)
+![](./images/fw01_tcpdump_after_nat.png)
 
 8. Setup Temporary DNS Service on Kali using ipv4.dns:
 
@@ -239,118 +240,123 @@ The pings now get replies, and tcpdump shows fw01 forwarding them.
 
 Now google was able to be resolved by DNS!
 
-## Windows VM Setup:
-
-I downloaded the Windows iso file from:
-
-https://www.microsoft.com/en-us/software-download/windows11
-
-I left the default storage and memory selections for the iso file.
+## Build ws01 (Windows Client VM):
+The Windows Client will serve as the connection for the users inside a network. I will be using the Windows iso file in the [Machine List](#machine-list).
 
 NOTE: You can create a Windows VM without a license key, it will just be missing some of the cosmetic features and display a watermark.
 
-When booting the VM I selected the install Windows. That I don't have a product key and I selected Windows 11 Pro so that way I have the ability to join Windows Active Directory.
+- **Specs:** 4 GB RAM, 2 CPUs, default storage (~60GB)
+- Install Windows
+- No Product Key
+- Windows 11 Pro (utilizes Windows Active Directory)
 
-I will also be using the Windows Server 2025 edition. This license will be valid for 180 days which is fine for this project!
+Everything else was set to default.
 
-https://www.microsoft.com/en-us/evalcenter/download-windows-server-2025
+## Build dc01 (Domain Controller VM):
+The Windows Server will be the domain controller the Windows Client accounts will connect to. The version of Windows Server will be found in the [Machine List](#machine-list)
 
-For this machine I used 4GB of memory, 2 processors, and default storage.
+- **Specs:** 4GB RAM, 2 CPUs, default Storage (~60GB)
+- Windows Server 2025 (Desktop Experience)
 
-For this it was a very similar install, just selected the Windows Server 2025 (Desktop Experience).
+Everything else was set to default.
 
-Now that this has loaded, create an Admin password. Once logged in, make sure to install VMWare tools and change the computer name using `Rename-Computer -NewName dc01 -Restart` at this step as it will be much easier to do right now. Once the computer is renamed make sure to install any Windows updates until it is fully up to date.
+1. Create the Admin Password
+2. Login
+3. Install VMWare Tools:
+Inside Workstation go to the Windows Server VM created and select Install VMWare Tools. Inside the VM there should be a setup.exe to run it should reboot the VM automatically. 
+
+4. Change Computer name (optional) `Rename-Computer -NewName <name> -Restart`. I chose dc01 for the name.
+
+5. Download and Install updates until none are left.
 
 ## Creating the Server Network:
 
-Following similar instructions for setting up the seg-attacker section we will create one for seg-servers. In the VM settings add a new LAN segment called seg-servers and add the contents of ens38.
+### Add seg-servers to NAT on fw01:
+1. Inside fw01 run: `sudo nano /etc/nftables.conf`
+2. Add the Windows Server address (10.10.30.0/24) to the postrouting masquerade list: 
 
-![](./images/seg-servers.png)
+saddr { 10.10.10.0/24, 10.10.30.0/24 } masquerade
 
-Now to add this new seg-servers address to the masquerade line:
+![](./images/fw01_masquerade_servers.png)
 
-`kitkat@fw01:~$ sudo nano /etc/nftables.conf`
-
-![](./images/masquerade_seg_servers.png)
-
-Ensure everything ran smoothly:
+3. Ensure everything ran smoothly:
 
 ```
-kitkat@fw01:~$ sudo nft -c -f /etc/nftables.conf
-kitkat@fw01:~$ sudo systemctl restart nftables
-kitkat@fw01:~$ sudo nft list ruleset
+sudo nft -c -f /etc/nftables.conf
+sudo systemctl restart nftables
+sudo nft list ruleset
 ```
 
-![](./images/restart_ubuntu_tables.png)
+![](./images/fw01_nft_ruleset.png)
 
-Now that this new segment is set up I am going to snapshot this vm again.
+### Configure dc01 and Create the Domain:
+1. Return to the dc01 machine and add Server to the seg-servers LAN.
 
-Inside the VMWare settings for the DC01 windows server machine we created select the network adapter, LAN with seg-servers that we created and select OK.
+Inside the VMWare settings for the DC01 windows server machine we created select "Network Adapter", "LAN Segment" and the dropdown with seg-servers that we created earlier and select OK.
 
-Power on the Windows Server machine and we'll set the static IP.
-
-TIP: ctrl-alt-ins will allow you to ctrl-alt-del in the VM without affecting your host machine.
-
-Set the IP and gateway for the server:
-
-`Get-NetAdapter`
-
+2. Power on the Windows Server machine.
+3. Set the IP and gateway for the server: 
+`Get-NetAdapter` 
 `New-NetIPAddress -InterfaceAlias "Ethernet0" -IPAddress 10.10.30.10 -PrefixLength 24 -DefaultGateway 10.10.30.1`
 
-This creates a gateway with address 10.10.30.1 and gives the server an address of 10.10.30.10.
+This sets the default gateway to 10.10.30.1 and gives the server an address of 10.10.30.10.
 
-Then set DNS using google's dns again:
+4. Set temporary DNS using google's dns again: `Set-DnsClientServerAddress -InterfaceAlias "Ethernet0" -ServerAddresses 8.8.8.8`
 
-`Set-DnsClientServerAddress -InterfaceAlias "Ethernet0" -ServerAddresses 8.8.8.8`
-
-And make sure the addresses can be reached using ping:
+5. Ensure the addresses can be reached using ping:
 
 `ping 10.10.30.1`
 `ping 8.8.8.8`
 
-Now install the Active Directory role:
+6. Install the Active Directory role: `Install-WindowsFeature AD-Domain-Services -IncludeManagementTools`
 
-`Install-WindowsFeature AD-Domain-Services -IncludeManagementTools`
+7. Snapshot the dc01 VM.
+8. Restart the machine.
+9. Promote the machine to domain controller: 
 
-Once installed take a snapshot as promoting to domain controller makes big changes. The output showed a restart was not required, but I ended up having to before promoting.
+To promote this server to domain controller I will be naming it lab.internal and LAB: `Install-ADDSForest -DomainName "lab.internal" -DomainNetbiosName "LAB" -InstallDns`
 
-To promote this server to domain controller I will be naming it lab.internal and LAB:
+10. Create The DSRM (Directory Services Restore Mode) Password (recovery password): This should be a new backup password, not the Admin Password.
 
-`Install-ADDSForest -DomainName "lab.internal" -DomainNetbiosName "LAB" -InstallDns`
+11. Check DNS: `Get-DnsClientServerAddress`
 
-The DSRM (Directory Services Restore Mode) password (recovery password) should be a new password, not the Admin Password.
+![](./images/dc01_check_dns.png)
 
-Return to the fw01 ubuntu machine and add another network adapter for seg-users and power on the VM and run `ip -br addr` to get the new adapter name and follow the same steps to create a new set of addresses in range 10.10.20.0/24.
+TIP: ctrl-alt-ins will allow you to ctrl-alt-del in the VM without affecting your host machine.
 
-`sudo nano /etc/netplan/00-installer-config.yaml`
+### Add seg-users to NAT on fw01:
 
----
+1. Follow the previous [Add seg-servers to NAT on fw01](#add-seg-servers-to-nat-on-fw01) (steps 1-3) to add the Windows Client Address (10.10.20.0/24) to the postrouting masquerade list.
 
-Windows Client VM:
+2. Snapshot the VM.
 
-Set the Network Adapter to LAN seg-users.
+### Configure ws01 and Join the Domain:
+1. Enter VM Settings and Select "Network Adapter", "LAN Segment", dropdown "seg-users"
 
-login in to localAdmin
+2. Login in to localAdmin
 
-Open terminal running as Administrator and run: `Get-NetAdapter`
+3. Rename ws01: `Rename-Computer -NewName <name> -Restart`. I chose ws01 for the name.
 
-Ethernet0 is listed so run:
+4. Login to localAdmin
 
-`New-NetIPAddress -InterfaceAlias "Ethernet0" -IPAddress 10.10.20.10 -PrefixLength 24 -DefaultGateway 10.10.20.1`
+5. Open terminal running as Administrator and run: `Get-NetAdapter`
+Net Adapter was Ethernet0.
+
+6. Run: `New-NetIPAddress -InterfaceAlias "Ethernet0" -IPAddress 10.10.20.10 -PrefixLength 24 -DefaultGateway 10.10.20.1`
 
 `Set-DnsClientServerAddress -InterfaceAlias "Ethernet0" -ServerAddresses 10.10.30.10`
 
-Now ping 10.10.20.1 and 10.10.30.10 to verify everything is working.
+7. Ping 10.10.20.1 and 10.10.30.10 to verify everything is working.
 
-Once working snapshot the ws01 VM.
+8. Snapshot ws01 VM.
 
-Add the VM to the domain:
+9. Add the VM to the domain:
 `Add-Computer -DomainName lab.internal -Credential LAB\Administrator -Restart`
 
-Once Restarted, log in as the LAB\Administrator account. Once logged in run whoami and verify its the computer name ws01.
+10. Once Restarted, log in as the LAB\Administrator account. 
 
-Go back to dc01 VM and run `Get-ADComputer ws01`.
+11. Run: `hostname` and verify its the computer name is set to ws01.
 
-![](./images/admin_user.png)
+12. Return to dc01 VM and run `Get-ADComputer ws01`.
 
-## Sources:
+![](./images/dc01_get_adcomputer.png)
